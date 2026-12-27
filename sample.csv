@@ -1,0 +1,3 @@
+symbol,sector,bank,date,price,price_1y,eps,eps_prev,dps,debt_equity,car
+SAMPLEA,Cement,no,2026-12-24,100,85,15,12,6,0.5,
+SAMPLEB,Banking,yes,2026-12-24,200,190,30,29,18,,17

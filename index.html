@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>KMI-30 Long-Term Scanner</title>
+<link rel="manifest" href="manifest.json">
+<meta name="theme-color" content="#14533c">
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f4;--card:#fff;--ink:#12241c;--dim:#5b6b63;--line:#d5ded9;--brand:#14533c;--buy:#137a48;--hold:#946200;--avoid:#b3362b}
+@media(prefers-color-scheme:dark){:root{--bg:#0f1814;--card:#18241e;--ink:#e8f0ec;--dim:#9db0a6;--line:#2b3b33;--brand:#5fc596;--buy:#5fd398;--hold:#e8b44c;--avoid:#ff8276}}
+body{margin:0 auto;max-width:640px;padding:16px;background:var(--bg);color:var(--ink);font:16px/1.5 system-ui,sans-serif}
+h1{font-size:1.35rem;color:var(--brand);margin:0}
+h2{font-size:1.05rem;margin:24px 0 8px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:12px;margin:8px 0}
+button,input,.file{font:inherit;padding:8px 12px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--ink)}
+.file{display:inline-block;margin:4px 4px 0 0}
+.file input{display:block;border:0;padding:0;max-width:220px}
+.row{display:flex;justify-content:space-between;gap:8px}
+.bar{height:8px;background:var(--line);border-radius:4px;margin:6px 0}
+.bar i{display:block;height:100%;border-radius:4px;background:currentColor}
+.Buy{color:var(--buy)}.Hold{color:var(--hold)}.Avoid{color:var(--avoid)}.NA{color:var(--dim)}
+small{color:var(--dim)}
+.warn{color:var(--avoid)}
+</style>
+</head>
+<body>
+<h1>KMI-30 Long-Term Scanner</h1>
+<small>Data sirf is phone mein rehta hai. Yeh financial advice nahi.</small>
+<div class="card">
+<label class="file">Import data CSV <input type="file" id="csv" accept=".csv"></label>
+<div id="msg" role="status"></div>
+</div>
+<div id="stale" class="warn"></div>
+<h2>Scores</h2>
+<div id="list"></div>
+<h2>Holdings</h2>
+<div class="card">
+<input id="sym" placeholder="Symbol" size="8">
+<input id="qty" type="number" min="0" placeholder="Shares" style="width:7em">
+<button id="add">Save holding</button>
+<small>0 shares se holding hat jati hai.</small>
+<div id="hold"></div>
+</div>
+<h2>Backup</h2>
+<button id="save">Download backup</button>
+<label class="file">Restore backup <input type="file" id="restore" accept=".json"></label>
+<script src="scoring.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const KEY='kmi30lt';
+let db={rows:[],holdings:{},history:{}};
+try{Object.assign(db,JSON.parse(localStorage.getItem(KEY)||'{}'))}catch(e){$('msg').textContent='Saved data parha nahi gaya.'}
+function store(){try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){$('msg').textContent='Phone mein save nahi ho saka. Backup download karein.'}}
+function render(){
+ const scored=db.rows.map(r=>({r,s:scoreStock(r)})).sort((a,b)=>(b.s.total??-1)-(a.s.total??-1));
+ $('list').innerHTML=scored.map(({r,s})=>{
+  const cls=s.signal==='N/A'?'NA':s.signal;
+  const past=(db.history[r.symbol]||[]).slice(-6).map(h=>esc(h.date)+': '+esc(h.total??'N/A')).join(', ');
+  return `<details class="card"><summary><span class="row"><b>${esc(r.symbol)}</b><b class="${cls}">${s.signal} ${s.total??''}</b></span><div class="bar ${cls}"><i style="width:${s.total||0}%"></i></div><small>${esc(r.sector)}, price ${esc(r.price??'N/A')}, ${esc(r.date)}</small></summary>${s.parts.map(p=>`<div class="row"><span>${p.name}<br><small>${esc(p.why)}</small></span><span>${p.points??'N/A'}/${p.max}</span></div>`).join('')}<small>History: ${past}</small></details>`;
+ }).join('')||'<div class="card">CSV import karein. Format ke liye sample.csv dekhein.</div>';
+ const newest=db.rows.map(r=>r.date).sort().pop();
+ const age=newest?Math.floor((Date.now()-Date.parse(newest))/864e5):0;
+ $('stale').textContent=age>10?`Data ${age} din purana hai. Nayi CSV import karein.`:'';
+ const p=portfolio(db.holdings,db.rows);
+ $('hold').innerHTML=p.items.map(i=>`<div class="row"><span>${esc(i.symbol)} (${esc(i.qty)})</span><span>${i.weight==null?'Price nahi':i.weight.toFixed(1)+'%'}</span></div>`).join('')+p.warnings.map(w=>`<div class="warn">${esc(w)}</div>`).join('');
+}
+$('csv').onchange=async e=>{
+ const f=e.target.files[0];if(!f)return;
+ const {rows,errors}=parseCSV(await f.text());
+ if(errors.length){$('msg').innerHTML='<div class="warn">Import nahi hua:<br>'+errors.slice(0,8).map(esc).join('<br>')+'</div>'}
+ else{
+  db.rows=rows;
+  $('msg').textContent=rows.length+' stocks import ho gaye.';
+  rows.forEach(r=>{const h=(db.history[r.symbol]||[]).filter(x=>x.date!==r.date);h.push({date:r.date,total:scoreStock(r).total});db.history[r.symbol]=h.sort((a,b)=>a.date.localeCompare(b.date)).slice(-104)});
+  store();render();
+ }
+ e.target.value='';
+};
+$('add').onclick=()=>{
+ const s=$('sym').value.trim().toUpperCase(),q=Number($('qty').value);
+ if(!/^[A-Z0-9]+$/.test(s)||$('qty').value===''||!(q>=0)){$('msg').textContent='Symbol aur shares sahi likhein.';return}
+ if(q)db.holdings[s]=q;else delete db.holdings[s];
+ store();render();
+};
+$('save').onclick=()=>{const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify(db)],{type:'application/json'}));a.download='kmi30-backup.json';a.click()};
+$('restore').onchange=async e=>{
+ try{const d=JSON.parse(await e.target.files[0].text());
+  if(!Array.isArray(d.rows)||!d.holdings||!d.history)throw 0;
+  db=d;store();render();$('msg').textContent='Backup restore ho gaya.';
+ }catch(x){$('msg').textContent='Yeh sahi backup file nahi hai.'}
+ e.target.value='';
+};
+render();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js');
+</script>
+</body>
+</html>

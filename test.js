@@ -1,0 +1,11 @@
+const assert=require('assert');
+const fs=require('fs');
+const {parseCSV,scoreStock,portfolio}=require('./scoring.js');
+const {rows,errors}=parseCSV(fs.readFileSync(__dirname+'/sample.csv','utf8'));
+assert.deepStrictEqual(errors,[]);
+assert.strictEqual(rows.length,2);
+assert.strictEqual(scoreStock(rows[0]).signal,'Buy');
+assert.strictEqual(scoreStock({bank:'no',price:10}).signal,'N/A');
+assert.ok(parseCSV('symbol,price\nA,1').errors.length);
+assert.ok(portfolio({SAMPLEA:10},rows).warnings.length);
+console.log('All tests passed');
